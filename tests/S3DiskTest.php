@@ -136,6 +136,19 @@ final class S3DiskTest extends TestCase
         ]);
     }
 
+    public function testFilesAreServedWithTheDisksCacheControl(): void
+    {
+        $served = static function (Disk $disk): ?string {
+            $disk->write('a.txt', 'a', 'text/plain');
+            $headers = get_headers($disk->temporaryUrl('a.txt', new \DateTimeImmutable('+1 minute')), true);
+            $headers = array_change_key_case((array) $headers);
+            self::assertSame('text/plain', $headers['content-type']);
+            return $headers['cache-control'] ?? null;
+        };
+        self::assertSame('max-age=604800', $served($this->disk(cacheControl: 'max-age=604800')));
+        self::assertNull($served($this->disk()));
+    }
+
     public function testAnUploadUrlForOneFileTakesNoOther(): void
     {
         $disk = $this->disk();
@@ -188,7 +201,7 @@ final class S3DiskTest extends TestCase
         $this->disk()->write('../a.txt', 'x');
     }
 
-    private function disk(string $prefix = ''): Disk
+    private function disk(string $prefix = '', ?string $cacheControl = null): Disk
     {
         return new S3Disk(
             new Client(),
@@ -199,6 +212,7 @@ final class S3DiskTest extends TestCase
             new Factory(),
             new SystemClock(),
             $prefix,
+            cacheControl: $cacheControl,
         );
     }
 

@@ -48,6 +48,7 @@ final class S3Disk implements Disk
      * @param bool $pathStyle Whether the bucket is named in the path, as MinIO needs, and not in the host.
      * @param string $prefix Put before every path, to keep several disks in one bucket.
      * @param string|null $url Where the bucket is served from to anyone, for url(); the bucket's own address when null.
+     * @param string|null $cacheControl The Cache-Control each file written is kept and served with; none when null.
      */
     public function __construct(
         private readonly Client $http,
@@ -59,6 +60,7 @@ final class S3Disk implements Disk
         private readonly ClockInterface $clock,
         string $prefix = '',
         private readonly ?string $url = null,
+        private readonly ?string $cacheControl = null,
     ) {
         $parts = parse_url($endpoint);
         $scheme = is_array($parts) && isset($parts['scheme']) ? strtolower((string) $parts['scheme']) : '';
@@ -99,7 +101,10 @@ final class S3Disk implements Disk
         $response = $this->send(
             'PUT',
             $target,
-            headers: $type === null ? [] : ['Content-Type' => $type],
+            headers: [
+                ...($type === null ? [] : ['Content-Type' => $type]),
+                ...($this->cacheControl === null ? [] : ['Cache-Control' => $this->cacheControl]),
+            ],
             body: $contents,
         );
         if ($response->getStatusCode() !== 200) {

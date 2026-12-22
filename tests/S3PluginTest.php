@@ -60,6 +60,7 @@ final class S3PluginTest extends TestCase
             'region' => 'auto',
             'endpoint' => 'https://account.r2.cloudflarestorage.com',
             'url' => 'https://cdn.example.com/',
+            'cache_control' => 'max-age=60',
             'prefix' => 'app',
         ]);
 

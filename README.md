@@ -59,6 +59,7 @@ Nothing else changes: code written against `Crab\Contracts\Storage\Disk` works o
 | `path_style` | true when `endpoint` is set | Whether the bucket is named in the path rather than the host; MinIO needs it |
 | `prefix` | none | Put before every path, so several disks can share one bucket |
 | `url` | the bucket's own address | Where the bucket is served from to anyone, such as a CDN, for `url()` |
+| `cache_control` | none | The `Cache-Control` kept with each file written and sent to whoever downloads it, such as `max-age=604800` |
 | `token` | none | The session token of temporary credentials |
 | `timeout` | `60` | Seconds a request may take; finite and above zero |
 

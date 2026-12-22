@@ -26,6 +26,7 @@ use Psr\Http\Message\StreamFactoryInterface;
  *     path_style    whether the bucket is named in the path, as MinIO needs; true when an endpoint is set
  *     prefix        put before every path, to keep several disks in one bucket; none unless set
  *     url           where the bucket is served from to anyone, for url(); the bucket's own address unless set
+ *     cache_control the Cache-Control each file written is served with, such as "max-age=604800"; none unless set
  *     token         the session token of temporary credentials
  *     timeout       seconds a request may take; 60, finite and above zero
  */
@@ -40,6 +41,7 @@ final class S3Plugin implements Plugin
         'path_style',
         'prefix',
         'url',
+        'cache_control',
         'token',
         'timeout',
     ];
@@ -92,6 +94,7 @@ final class S3Plugin implements Plugin
                 $container->get(ClockInterface::class),
                 self::text($name, $settings, 'prefix') ?? '',
                 self::text($name, $settings, 'url'),
+                self::text($name, $settings, 'cache_control'),
             );
         });
     }
