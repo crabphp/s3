@@ -2,6 +2,10 @@
 
 Crab S3 follows [semantic versioning](https://semver.org). Before 1.0, a minor version may break what an application writes; the entry says what to change.
 
+## Unreleased
+
+- **An upload URL can name the file's SHA-256:** `temporaryUploadUrl($path, $expires, sha256: $hash)` signs `x-amz-checksum-sha256`, so the service refuses any other bytes. Requires the next `crabphp/framework`, whose `Disk` contract has the argument.
+
 ## 0.2.0 — 2026-11-12
 
 - Requires `crabphp/framework` ^0.7, for its 0.7.0 release.

@@ -236,9 +236,20 @@ final class S3Disk implements Disk
         return $this->signed('GET', $path, $expires, []);
     }
 
-    public function temporaryUploadUrl(string $path, \DateTimeInterface $expires, ?string $type = null): string
-    {
-        return $this->signed('PUT', $path, $expires, $type === null ? [] : ['content-type' => $type]);
+    public function temporaryUploadUrl(
+        string $path,
+        \DateTimeInterface $expires,
+        ?string $type = null,
+        ?string $sha256 = null,
+    ): string {
+        $headers = $type === null ? [] : ['content-type' => $type];
+        if ($sha256 !== null) {
+            if (preg_match('/^[0-9a-f]{64}$/Di', $sha256) !== 1) {
+                throw new \InvalidArgumentException('A SHA-256 is 64 hexadecimal digits.');
+            }
+            $headers['x-amz-checksum-sha256'] = base64_encode((string) hex2bin($sha256));
+        }
+        return $this->signed('PUT', $path, $expires, $headers);
     }
 
     /**

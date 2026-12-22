@@ -136,6 +136,34 @@ final class S3DiskTest extends TestCase
         ]);
     }
 
+    public function testAnUploadUrlForOneFileTakesNoOther(): void
+    {
+        $disk = $this->disk();
+        $hash = hash('sha256', 'the file');
+        $url = $disk->temporaryUploadUrl('incoming/game.bin', new \DateTimeImmutable('+5 minutes'), sha256: $hash);
+        $put = static fn(string $bytes, ?string $said): string|false => @file_get_contents(
+            $url,
+            false,
+            stream_context_create(['http' => [
+                'method' => 'PUT',
+                'header' =>
+                    "Content-Type: application/octet-stream\r\n"
+                        . (
+                            $said === null
+                                ? ''
+                                : 'x-amz-checksum-sha256: ' . base64_encode(hash('sha256', $said, true)) . "\r\n"
+                        ),
+                'content' => $bytes,
+            ]]),
+        );
+        self::assertFalse($put('the file', null), 'The hash must be sent.');
+        self::assertFalse($put('another', 'another'), 'It must be the hash that was signed.');
+        self::assertFalse($put('another', 'the file'), 'The bytes must be the ones hashed.');
+        self::assertFalse($disk->exists('incoming/game.bin'));
+        self::assertNotFalse($put('the file', 'the file'));
+        self::assertSame('the file', $disk->contents('incoming/game.bin'));
+    }
+
     public function testWhatTheServiceRefusesIsSaid(): void
     {
         $wrong = new S3Disk(
