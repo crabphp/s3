@@ -10,8 +10,11 @@ use Crab\Contracts\Storage\File;
 use Crab\Contracts\Storage\FileNotFound;
 use Crab\Contracts\Storage\Path;
 use Crab\Contracts\Storage\StorageException;
+use Crab\Engine\Async\Async;
+use Crab\Engine\EventLoop;
 use Psr\Clock\ClockInterface;
 use Psr\Http\Client\ClientExceptionInterface;
+use Psr\Http\Client\NetworkExceptionInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Http\Message\StreamInterface;
@@ -22,8 +25,11 @@ use Psr\Http\Message\StreamInterface;
  * through Crab's HTTP client, so while one waits for its answer the
  * worker serves other requests.
  *
- * A file is written with one request, which S3 makes whole or not at all,
- * up to 5 GB. Bytes are read back as they were written: answers are never
+ * What S3 fails with in passing, as it does now and then and asks to have
+ * tried again, is tried again up to three more times. Every request made
+ * here may be made twice: a file is written whole or not at all.
+ *
+ * A file is written with one request, up to 5 GB. Bytes are read back as they were written: answers are never
  * decompressed on the way.
  */
 final class S3Disk implements Disk
@@ -37,6 +43,21 @@ final class S3Disk implements Disk
      * The longest a signed URL may last, which S3 allows: seven days.
      */
     private const LONGEST = 604_800;
+
+    /**
+     * Seconds waited before each further try, up to that, so that many who failed at once do not come back at once.
+     */
+    private const PAUSES = [0.3, 1.0, 3.0];
+
+    /**
+     * What passes: too many requests, and failures of the service or of what stands before it.
+     */
+    private const PASSING = [408, 429, 500, 502, 503, 504];
+
+    /**
+     * Seconds after which no further try is begun: whoever waits for the answer has their own limit.
+     */
+    private const PATIENCE = 60;
 
     private readonly string $scheme;
     private readonly string $host;
@@ -304,24 +325,49 @@ final class S3Disk implements Disk
         string|StreamInterface|null $body = null,
         ?int $maxBytes = null,
     ): ResponseInterface {
-        $headers = $this->signature->headers($method, $this->host, $path, $query, $headers, $this->clock->now());
         $url = "{$this->scheme}://{$this->host}{$path}" . ($query === [] ? '' : '?' . Signature::encoded($query));
-        try {
-            // The bytes as they are kept, not unpacked on the way, even those kept with a Content-Encoding.
-            return $this->http->request(
-                $method,
-                $url,
-                headers: $headers,
-                body: $body,
-                maxBytes: $maxBytes,
-                decode: false,
-            );
-        } catch (ClientExceptionInterface $error) {
-            throw new StorageException(
-                "S3 could not be reached for {$method} {$path}: {$error->getMessage()}",
-                0,
-                $error,
-            );
+        $began = hrtime(true);
+        for ($try = 0;; $try++) {
+            if ($body instanceof StreamInterface) {
+                $body->rewind();
+            }
+            $isLast = !isset(self::PAUSES[$try]);
+            try {
+                $response = $this->http->request(
+                    $method,
+                    $url,
+                    // Signed for each try, as a signature has its time.
+                    headers: $this->signature->headers(
+                        $method,
+                        $this->host,
+                        $path,
+                        $query,
+                        $headers,
+                        $this->clock->now(),
+                    ),
+                    body: $body,
+                    maxBytes: $maxBytes,
+                    // The bytes as they are kept, not unpacked on the way, even those kept with a Content-Encoding.
+                    decode: false,
+                );
+                if ($isLast || !in_array($response->getStatusCode(), self::PASSING, true)) {
+                    return $response;
+                }
+                $error = null;
+            } catch (ClientExceptionInterface $error) {
+                $response = null;
+                // Without an answer it may do better. With one that is too large it does not.
+                $isLast = $isLast || !$error instanceof NetworkExceptionInterface;
+            }
+            $pause = (self::PAUSES[$try] ?? 0.0) * (0.5 + ((mt_rand() / mt_getrandmax()) / 2));
+            if ($isLast || (((hrtime(true) - $began) / 1e9) + $pause) > self::PATIENCE) {
+                return $response ?? throw new StorageException(
+                    "S3 could not be reached for {$method} {$path}: {$error?->getMessage()}",
+                    0,
+                    $error,
+                );
+            }
+            Async::sleep(EventLoop::current(), $pause);
         }
     }
 

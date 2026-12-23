@@ -12,6 +12,7 @@ use Crab\Contracts\Storage\Storage;
 use Crab\Contracts\Storage\StorageException;
 use Crab\Http\Factory;
 use Crab\HttpClient\FakeClient;
+use Crab\HttpClient\NetworkException;
 use Crab\S3\S3Disk;
 use Crab\S3\S3Plugin;
 use Crab\Storage\StorageManager;
@@ -299,5 +300,47 @@ final class RecordingClient extends \Crab\HttpClient\Client
     ): Response {
         $this->state->bodyPosition = $body instanceof StreamInterface ? $body->tell() : null;
         return FakeClient::response();
+    }
+
+    /**
+     * @param list<int|string> $answers One after the other: a status, or text for no answer at all.
+     */
+    private function answering(array $answers, array &$sent): S3Disk
+    {
+        $http = new FakeClient(['*' => static function (RequestInterface $request) use (&$answers, &$sent): mixed {
+            $sent[] = (string) $request->getBody();
+            $answer = array_shift($answers);
+            return is_int($answer)
+                ? FakeClient::response($answer, '<Error><Code>InternalError</Code></Error>')
+                : throw new NetworkException($answer, $request);
+        }]);
+        return $this->disk([], $http);
+    }
+
+    public function testWhatS3FailsWithInPassingIsTriedAgainWithAllOfTheFile(): void
+    {
+        $sent = [];
+        $this->answering([500, 'nothing', 200], $sent)->write('a.txt', new Factory()->createStream('all of it'));
+        self::assertSame(['all of it', 'all of it', 'all of it'], $sent);
+    }
+
+    public function testWhatDoesNotPassIsNotTriedAgainAndWhatGoesOnIsGivenUp(): void
+    {
+        $sent = [];
+        try {
+            $this->answering([403], $sent)->write('a.txt', 'x');
+            self::fail('It was refused.');
+        } catch (StorageException $error) {
+            self::assertStringContainsString('403', $error->getMessage());
+        }
+        self::assertCount(1, $sent);
+        $sent = [];
+        try {
+            $this->answering([500, 503, 500, 500, 200], $sent)->delete('a.txt');
+            self::fail('It failed four times.');
+        } catch (StorageException $error) {
+            self::assertStringContainsString('500 InternalError', $error->getMessage());
+        }
+        self::assertCount(4, $sent);
     }
 }
