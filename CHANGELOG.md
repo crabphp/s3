@@ -2,7 +2,7 @@
 
 Crab S3 follows [semantic versioning](https://semver.org). Before 1.0, a minor version may break what an application writes; the entry says what to change.
 
-## Unreleased
+## 0.2.2 — 2026-12-24
 
 - **A failure that passes is tried again:** what S3 answers with 408, 429, 500, 502, 503 or 504, or does not answer at all, is tried up to three more times within a minute, as Amazon's own library does. S3 and R2 answer a request now and then with "internal error, please try again"; it used to fail the write or the read. While it waits the worker serves others.
 
