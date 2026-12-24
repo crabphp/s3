@@ -26,8 +26,10 @@ use Psr\Http\Message\StreamInterface;
  * worker serves other requests.
  *
  * What S3 fails with in passing, as it does now and then and asks to have
- * tried again, is tried again up to three more times. Every request made
- * here may be made twice: a file is written whole or not at all.
+ * tried again, is tried again up to three more times. It also leaves a
+ * request without any answer now and then, so one whose size is known is
+ * first given only the seconds it should need. Every request made here
+ * may be made twice: a file is written whole or not at all.
  *
  * A file is written with one request, up to 5 GB. Bytes are read back as they were written: answers are never
  * decompressed on the way.
@@ -59,6 +61,17 @@ final class S3Disk implements Disk
      */
     private const PATIENCE = 60;
 
+    /**
+     * How many tries are given up early when no answer comes; those after them get the whole timeout, for a slow line.
+     */
+    private const SHORT_TRIES = 2;
+
+    /**
+     * Seconds such a try may take, and the bytes that give it a second more.
+     */
+    private const SHORT = 10.0;
+    private const BYTES_A_SECOND = 1_000_000;
+
     private readonly string $scheme;
     private readonly string $host;
     private readonly string $basePath;
@@ -70,6 +83,7 @@ final class S3Disk implements Disk
      * @param string $prefix Put before every path, to keep several disks in one bucket.
      * @param string|null $url Where the bucket is served from to anyone, for url(); the bucket's own address when null.
      * @param string|null $cacheControl The Cache-Control each file written is kept and served with; none when null.
+     * @param float $timeout The most seconds one try of a request may take.
      */
     public function __construct(
         private readonly Client $http,
@@ -82,6 +96,7 @@ final class S3Disk implements Disk
         string $prefix = '',
         private readonly ?string $url = null,
         private readonly ?string $cacheControl = null,
+        private readonly float $timeout = 60.0,
     ) {
         $parts = parse_url($endpoint);
         $scheme = is_array($parts) && isset($parts['scheme']) ? strtolower((string) $parts['scheme']) : '';
@@ -326,14 +341,22 @@ final class S3Disk implements Disk
         ?int $maxBytes = null,
     ): ResponseInterface {
         $url = "{$this->scheme}://{$this->host}{$path}" . ($query === [] ? '' : '?' . Signature::encoded($query));
+        // How long an answer with a file or a listing in it takes is not known, nor how long S3 copies.
+        $bytes = match (true) {
+            $body instanceof StreamInterface => $body->getSize(),
+            is_string($body) => strlen($body),
+            default => in_array($method, ['HEAD', 'DELETE'], true) ? 0 : null,
+        };
+        $short = $bytes === null ? $this->timeout : self::SHORT + ($bytes / self::BYTES_A_SECOND);
         $began = hrtime(true);
         for ($try = 0;; $try++) {
             if ($body instanceof StreamInterface) {
                 $body->rewind();
             }
             $isLast = !isset(self::PAUSES[$try]);
+            $seconds = $try < self::SHORT_TRIES ? min($short, $this->timeout) : $this->timeout;
             try {
-                $response = $this->http->request(
+                $response = $this->http->timeout($seconds)->request(
                     $method,
                     $url,
                     // Signed for each try, as a signature has its time.

@@ -13,6 +13,8 @@ use Crab\Contracts\Storage\StorageException;
 use Crab\Http\Factory;
 use Crab\HttpClient\FakeClient;
 use Crab\HttpClient\NetworkException;
+use Crab\HttpClient\Receiving;
+use Crab\HttpClient\Transport;
 use Crab\S3\S3Disk;
 use Crab\S3\S3Plugin;
 use Crab\Storage\StorageManager;
@@ -259,6 +261,83 @@ final class S3PluginTest extends TestCase
     }
 
     /**
+     * @param list<int|string> $answers One after the other: a status, or text for no answer at all.
+     */
+    private function answering(array $answers, array &$sent): S3Disk
+    {
+        $http = new FakeClient(['*' => static function (RequestInterface $request) use (&$answers, &$sent): mixed {
+            $sent[] = (string) $request->getBody();
+            $answer = array_shift($answers);
+            return is_int($answer)
+                ? FakeClient::response($answer, '<Error><Code>InternalError</Code></Error>')
+                : throw new NetworkException($answer, $request);
+        }]);
+        return $this->disk([], $http);
+    }
+
+    public function testWhatS3FailsWithInPassingIsTriedAgainWithAllOfTheFile(): void
+    {
+        $sent = [];
+        $this->answering([500, 'nothing', 200], $sent)->write('a.txt', new Factory()->createStream('all of it'));
+        self::assertSame(['all of it', 'all of it', 'all of it'], $sent);
+    }
+
+    public function testWhatDoesNotPassIsNotTriedAgainAndWhatGoesOnIsGivenUp(): void
+    {
+        $sent = [];
+        try {
+            $this->answering([403], $sent)->write('a.txt', 'x');
+            self::fail('It was refused.');
+        } catch (StorageException $error) {
+            self::assertStringContainsString('403', $error->getMessage());
+        }
+        self::assertCount(1, $sent);
+        $sent = [];
+        try {
+            $this->answering([500, 503, 500, 500, 200], $sent)->delete('a.txt');
+            self::fail('It failed four times.');
+        } catch (StorageException $error) {
+            self::assertStringContainsString('500 InternalError', $error->getMessage());
+        }
+        self::assertCount(4, $sent);
+    }
+
+    public function testARequestLeftWithoutAnAnswerIsGivenUpEarlyTwiceWhenItsSizeIsKnown(): void
+    {
+        $late = static fn(RequestInterface $request): never => throw new NetworkException('nothing came', $request);
+        $given = static function (\Closure $ask) use ($late): array {
+            $answers = [$late, $late, FakeClient::response(500)];
+            $transport = new TimedTransport(new FakeClient(['*' => static function (RequestInterface $request) use (
+                &$answers,
+            ): mixed {
+                $next = array_shift($answers) ?? FakeClient::response(200, '<CopyObjectResult/>');
+                return $next instanceof \Closure ? $next($request) : $next;
+            }]));
+            $ask(new \Crab\HttpClient\Client(transport: $transport));
+            return $transport->seconds;
+        };
+
+        self::assertSame(
+            [12.0, 12.0, 60.0, 60.0],
+            $given(fn(Client $http) => $this->disk([], $http)->write('a.bin', str_repeat('x', 2_000_000))),
+        );
+        self::assertSame([10.0, 10.0, 60.0, 60.0], $given(fn(Client $http) => $this->disk([], $http)->delete('a.bin')));
+        self::assertSame(
+            [5.0, 5.0, 5.0, 5.0],
+            $given(fn(Client $http) => $this->disk(['timeout' => 5], $http)->delete('a.bin')),
+        );
+        // Nobody knows how large the file is, nor how long S3 copies it.
+        self::assertSame(
+            [60.0, 60.0, 60.0, 60.0],
+            $given(fn(Client $http) => $this->disk([], $http)->contents('a.bin')),
+        );
+        self::assertSame(
+            [60.0, 60.0, 60.0, 60.0],
+            $given(fn(Client $http) => $this->disk([], $http)->copy('a.bin', 'b.bin')),
+        );
+    }
+
+    /**
      * @param array<string, mixed> $settings
      */
     private function disk(array $settings = [], ?Client $http = null): S3Disk
@@ -301,46 +380,27 @@ final class RecordingClient extends \Crab\HttpClient\Client
         $this->state->bodyPosition = $body instanceof StreamInterface ? $body->tell() : null;
         return FakeClient::response();
     }
+}
 
-    /**
-     * @param list<int|string> $answers One after the other: a status, or text for no answer at all.
-     */
-    private function answering(array $answers, array &$sent): S3Disk
-    {
-        $http = new FakeClient(['*' => static function (RequestInterface $request) use (&$answers, &$sent): mixed {
-            $sent[] = (string) $request->getBody();
-            $answer = array_shift($answers);
-            return is_int($answer)
-                ? FakeClient::response($answer, '<Error><Code>InternalError</Code></Error>')
-                : throw new NetworkException($answer, $request);
-        }]);
-        return $this->disk([], $http);
+final class TimedTransport implements Transport
+{
+    /** @var list<float> What each request was given. */
+    public array $seconds = [];
+
+    public function __construct(
+        private readonly FakeClient $fake,
+    ) {}
+
+    public function exchange(
+        RequestInterface $request,
+        float $deadline,
+        float $timeout,
+        ?\Crab\Engine\Async\Cancellation $cancellation,
+        Receiving $receiving,
+    ): \Crab\HttpClient\Response {
+        $this->seconds[] = $timeout;
+        return $this->fake->exchange($request, $deadline, $timeout, $cancellation, $receiving);
     }
 
-    public function testWhatS3FailsWithInPassingIsTriedAgainWithAllOfTheFile(): void
-    {
-        $sent = [];
-        $this->answering([500, 'nothing', 200], $sent)->write('a.txt', new Factory()->createStream('all of it'));
-        self::assertSame(['all of it', 'all of it', 'all of it'], $sent);
-    }
-
-    public function testWhatDoesNotPassIsNotTriedAgainAndWhatGoesOnIsGivenUp(): void
-    {
-        $sent = [];
-        try {
-            $this->answering([403], $sent)->write('a.txt', 'x');
-            self::fail('It was refused.');
-        } catch (StorageException $error) {
-            self::assertStringContainsString('403', $error->getMessage());
-        }
-        self::assertCount(1, $sent);
-        $sent = [];
-        try {
-            $this->answering([500, 503, 500, 500, 200], $sent)->delete('a.txt');
-            self::fail('It failed four times.');
-        } catch (StorageException $error) {
-            self::assertStringContainsString('500 InternalError', $error->getMessage());
-        }
-        self::assertCount(4, $sent);
-    }
+    public function close(): void {}
 }

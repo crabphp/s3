@@ -61,7 +61,7 @@ Nothing else changes: code written against `Crab\Contracts\Storage\Disk` works o
 | `url` | the bucket's own address | Where the bucket is served from to anyone, such as a CDN, for `url()` |
 | `cache_control` | none | The `Cache-Control` kept with each file written and sent to whoever downloads it, such as `max-age=604800` |
 | `token` | none | The session token of temporary credentials |
-| `timeout` | `60` | Seconds a request may take; finite and above zero |
+| `timeout` | `60` | Seconds one try of a request may take; finite and above zero |
 
 A path in `endpoint` is kept on requests and bucket URLs, which lets the service sit behind a reverse proxy.
 

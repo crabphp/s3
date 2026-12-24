@@ -28,7 +28,7 @@ use Psr\Http\Message\StreamFactoryInterface;
  *     url           where the bucket is served from to anyone, for url(); the bucket's own address unless set
  *     cache_control the Cache-Control each file written is served with, such as "max-age=604800"; none unless set
  *     token         the session token of temporary credentials
- *     timeout       seconds a request may take; 60, finite and above zero
+ *     timeout       seconds one try of a request may take; 60, finite and above zero
  */
 final class S3Plugin implements Plugin
 {
@@ -80,7 +80,7 @@ final class S3Plugin implements Plugin
                 );
             }
             return new S3Disk(
-                $container->get(Client::class)->timeout($seconds),
+                $container->get(Client::class),
                 new Signature(
                     (string) $settings['key'],
                     (string) $settings['secret'],
@@ -95,6 +95,7 @@ final class S3Plugin implements Plugin
                 self::text($name, $settings, 'prefix') ?? '',
                 self::text($name, $settings, 'url'),
                 self::text($name, $settings, 'cache_control'),
+                $seconds,
             );
         });
     }
