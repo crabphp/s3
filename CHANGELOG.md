@@ -2,6 +2,11 @@
 
 Crab S3 follows [semantic versioning](https://semver.org). Before 1.0, a minor version may break what an application writes; the entry says what to change.
 
+## 0.2.4 — 2026-12-25
+
+- **Folders are not listed as files:** `files()` leaves out the empty objects whose key ends with `/`, which S3's console and other tools make for a folder. They came as files with a path that every other method refuses.
+- **Moving a file onto itself does nothing**, as on a local disk, and throws `FileNotFound` when there is none. S3 refuses such a copy, so it used to fail.
+
 ## 0.2.3 — 2026-12-24
 
 - **A request that S3 never answers is given up sooner:** a write, a look at a file and a delete get 10 seconds, and one more for each megabyte sent, for their first two tries, and the whole `timeout` after that. R2 leaves a request without an answer now and then, and a small file used to wait the whole minute and then fail. Reads, listings and copies, whose time cannot be known, are given the whole `timeout` as before. A `S3Disk` made by hand takes it as its last argument, and no longer from its client.
