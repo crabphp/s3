@@ -226,10 +226,15 @@ final class S3Disk implements Disk
 
     public function move(string $from, string $to): void
     {
-        $this->copy($from, $to);
-        if (Path::file($from) !== Path::file($to)) {
-            $this->delete($from);
+        if (Path::file($from) === Path::file($to)) {
+            // S3 refuses to copy a file onto itself, and there is nothing to do.
+            if (!$this->exists($from)) {
+                throw new FileNotFound($from);
+            }
+            return;
         }
+        $this->copy($from, $to);
+        $this->delete($from);
     }
 
     public function files(string $prefix = ''): iterable
@@ -254,6 +259,10 @@ final class S3Disk implements Disk
             }
             foreach (self::xmlNodes($list, 'Contents') as $object) {
                 $key = self::xmlText($object, 'Key');
+                if (str_ends_with($key, '/')) {
+                    // An empty object that S3's console and other tools keep for a folder, and no file.
+                    continue;
+                }
                 yield new File(
                     substr($key, strlen($this->prefix)),
                     (int) self::xmlText($object, 'Size'),

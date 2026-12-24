@@ -187,6 +187,47 @@ final class S3PluginTest extends TestCase
         self::assertSame(['a.txt'], array_map(static fn($file): string => $file->path, $files));
     }
 
+    public function testAFolderMadeInTheConsoleIsNotListedAsAFile(): void
+    {
+        $entry =
+            static fn(string $key): string => "<Contents><Key>{$key}</Key><LastModified>2026-10-25T10:00:00.000Z</LastModified><Size>0</Size></Contents>";
+        $http = new FakeClient([
+            'GET https://photos.s3.us-east-1.amazonaws.com/*' => FakeClient::response(
+                200,
+                '<ListBucketResult>'
+                . $entry('app/')
+                . $entry('app/avatars/')
+                . $entry('app/avatars/7.png')
+                . '<IsTruncated>false</IsTruncated></ListBucketResult>',
+            ),
+        ]);
+
+        $paths = [];
+        foreach ($this->disk(['prefix' => 'app'], $http)->files() as $file) {
+            $paths[] = $file->path;
+        }
+
+        self::assertSame(['avatars/7.png'], $paths);
+    }
+
+    public function testAMoveOntoItselfLeavesTheFileAndSendsNoCopy(): void
+    {
+        $http = new FakeClient([
+            'HEAD https://photos.s3.us-east-1.amazonaws.com/a.txt' => '',
+            'HEAD https://photos.s3.us-east-1.amazonaws.com/gone.txt' => FakeClient::response(404),
+        ]);
+        $disk = $this->disk([], $http);
+
+        $disk->move('a.txt', 'a.txt');
+        self::assertSame(
+            ['HEAD'],
+            array_map(static fn(RequestInterface $request): string => $request->getMethod(), $http->sent()),
+        );
+
+        $this->expectException(\Crab\Contracts\Storage\FileNotFound::class);
+        $disk->move('gone.txt', 'gone.txt');
+    }
+
     public function testMalformedFileMetadataIsAStorageFailure(): void
     {
         $http = new FakeClient([
